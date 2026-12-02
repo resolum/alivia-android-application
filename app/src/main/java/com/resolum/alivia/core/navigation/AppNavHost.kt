@@ -15,9 +15,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.resolum.alivia.features.iam.di.AuthModule
 import com.resolum.alivia.features.iam.domain.models.Session
+import com.resolum.alivia.features.iam.domain.models.UserRole
+import com.resolum.alivia.features.nursing.di.ActivityModule
+import com.resolum.alivia.features.nursing.reminders.AgendaReminders
 import com.resolum.alivia.features.iam.presentation.LoginScreen
 import com.resolum.alivia.features.iam.presentation.PasswordRecoveryScreen
 import com.resolum.alivia.features.iam.presentation.SplashScreen
+import com.resolum.alivia.features.notifications.di.NotificationsModule
+import com.resolum.alivia.features.notifications.presentation.NotificationPermissionRequest
 import com.resolum.alivia.features.notifications.presentation.NotificationsScreen
 import com.resolum.alivia.features.nursing.presentation.create.NewActivityScreen
 import com.resolum.alivia.features.operations.presentation.completed.OrderCompletedScreen
@@ -29,6 +34,7 @@ import com.resolum.alivia.features.operations.presentation.maintenance.ResolveIn
 import com.resolum.alivia.features.shared.di.SharedModule
 import com.resolum.alivia.features.shared.presentation.MainScreen
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 object Routes {
     const val SPLASH = "splash"
@@ -99,12 +105,26 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
             if (current == null) {
                 LaunchedEffect(Unit) { goToLogin() }
             } else {
+                NotificationPermissionRequest()
+                LaunchedEffect(current) {
+                    NotificationsModule.registerPushDevice()()
+                    // Relatives and caregivers get their agenda reminders even before opening the agenda.
+                    if (current.role != UserRole.TECHNICIAN) runCatching { ActivityModule.syncReminders() }
+                }
                 MainScreen(
                     session = current,
                     onOpenOrder = { navController.navigate(Routes.order(it)) },
                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                     onNewActivity = { navController.navigate(Routes.NEW_ACTIVITY) },
-                    onSignOut = { scope.launch { AuthModule.signOutUseCase()(); goToLogin() } },
+                    onSignOut = {
+                        scope.launch {
+                            // While the session is still valid, so this device stops getting the account's notifications.
+                            withTimeoutOrNull(3_000) { NotificationsModule.unregisterPushDevice()() }
+                            AgendaReminders.clear()
+                            AuthModule.signOutUseCase()()
+                            goToLogin()
+                        }
+                    },
                 )
             }
         }
